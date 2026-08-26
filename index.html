@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Validator kml/kmz - Design Summary</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root { 
+            --primary: #00529C; 
+            --primary-bg: #e6f0fa;
+            --success: #10b981; 
+            --success-bg: #ecfdf5;
+            --warning: #f59e0b;
+            --danger: #ef4444; 
+            --danger-bg: #fef2f2;
+            --bg: #f4f7fa; 
+            --card-bg: #ffffff;
+            --dark: #0f172a; 
+            --gray: #64748b;
+            --border: #e2e8f0;
+            --dark-header: #003366; 
+        }
+        
+        * { box-sizing: border-box; }
+        body { 
+            font-family: 'Plus Jakarta Sans', sans-serif; 
+            margin: 0; padding: 0; 
+            background: var(--bg); 
+            color: var(--dark); min-height: 100vh;
+        }
+
+        .top-navbar {
+            background: #ffffff; border-bottom: 1px solid var(--border);
+            padding: 14px 28px; display: flex; justify-content: space-between; align-items: center;
+        }
+        .brand-title { font-size: 1rem; font-weight: 800; color: var(--dark); display: flex; align-items: center; gap: 8px; }
+        .brand-badge { background: var(--primary-bg); color: var(--primary); padding: 2px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; }
+
+        .status-summary {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            font-size: 0.8rem;
+            font-weight: 700;
+        }
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .status-item.clickable {
+            cursor: pointer;
+            padding: 6px 10px;
+            border-radius: 8px;
+            transition: all 0.2s ease;
+            user-select: none;
+        }
+        .status-item.clickable:hover {
+            background: var(--bg);
+            transform: translateY(-1px);
+        }
+        .status-item.clickable:active {
+            transform: translateY(0);
+        }
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        .dot-valid { background-color: #10b981; }
+        .dot-warning { background-color: #f59e0b; }
+        .dot-error { background-color: #ef4444; }
+
+        #authOverlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(8px);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 9999; transition: 0.3s;
+        }
+        .auth-card {
+            background: white; padding: 36px; border-radius: 20px;
+            width: 100%; max-width: 380px; text-align: center;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08); border: 1px solid var(--border);
+        }
+        .auth-input {
+            width: 100%; padding: 12px; border-radius: 10px;
+            border: 1px solid var(--border); margin-bottom: 14px;
+            font-size: 0.95rem; text-align: center; outline: none; transition: 0.2s;
+        }
+        .auth-input:focus { border-color: var(--primary); }
+        .btn-login {
+            width: 100%; padding: 12px; border-radius: 10px;
+            background: var(--primary); color: white; border: none;
+            font-weight: 700; cursor: pointer; transition: 0.2s;
+        }
+        .btn-login:hover { opacity: 0.9; }
+
+        .container { max-width: 1280px; margin: auto; padding: 24px; opacity: 0; pointer-events: none; transition: 0.3s; }
+        .access-granted .container { opacity: 1; pointer-events: all; }
+
+        .action-header { 
+            display: flex; justify-content: space-between; align-items: center; 
+            margin-bottom: 20px;
+        }
+
+        .upload-section { 
+            border: 2px dashed #cbd5e1; padding: 48px 20px; text-align: center; 
+            border-radius: 16px; background: white; cursor: pointer; transition: 0.2s; margin-bottom: 24px;
+        }
+        .upload-section:hover { border-color: var(--primary); background: var(--primary-bg); }
+
+        .summary-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px;
+            margin-bottom: 24px; display: none;
+        }
+        .stat-card {
+            background: white; border-radius: 14px; padding: 18px 20px;
+            border: 1px solid var(--border); box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+            display: flex; flex-direction: column; justify-content: center;
+        }
+        .stat-card-title { font-size: 0.75rem; font-weight: 700; color: var(--gray); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+        .stat-card-val { font-size: 1.8rem; font-weight: 800; color: var(--dark); }
+
+        .ds-wrapper {
+            background: #e2e8f0; border-radius: 12px; border: 1px solid var(--border);
+            overflow: hidden; margin-bottom: 20px; display: none; box-shadow: 0 2px 4px -1px rgba(0, 0, 0, 0.05);
+        }
+        .ds-main-header {
+            background: var(--dark-header); color: white; padding: 10px 16px;
+            display: flex; justify-content: space-between; align-items: center;
+            cursor: pointer; user-select: none;
+        }
+        .ds-main-title {
+            display: flex; align-items: center; gap: 8px; font-weight: 800;
+            font-size: 0.75rem; letter-spacing: 0.5px; text-transform: uppercase;
+        }
+        .ds-main-badge {
+            background: rgba(255, 255, 255, 0.2); color: #ffffff; padding: 2px 8px;
+            border-radius: 12px; font-size: 0.65rem; font-weight: 700;
+        }
+        .ds-main-arrow { font-size: 0.65rem; transition: transform 0.3s; }
+
+        .ds-body { 
+            padding: 10px; 
+            display: grid; 
+            grid-template-columns: repeat(3, 1fr); 
+            gap: 10px; 
+            background: #eef2f6; 
+        }
+        .ds-wrapper.collapsed .ds-body { display: none; }
+        .ds-wrapper.collapsed .ds-main-arrow { transform: rotate(-90deg); }
+
+        .ds-cat-card {
+            background: white; border-radius: 10px; border: 1px solid #d1d5db;
+            overflow: hidden; transition: 0.2s; height: fit-content;
+        }
+        .ds-cat-header {
+            padding: 8px 14px; display: flex; justify-content: space-between;
+            align-items: center; cursor: pointer; user-select: none;
+        }
+        .ds-cat-header:hover { background: #f9fafb; }
+        .ds-cat-left { display: flex; align-items: center; gap: 8px; }
+        .ds-cat-dot { color: var(--primary); font-size: 0.8rem; line-height: 0; }
+        .ds-cat-name { font-weight: 800; font-size: 0.72rem; color: var(--primary); text-transform: uppercase; letter-spacing: 0.4px; }
+        .ds-cat-count-badge {
+            background: #4b5563; color: white; padding: 2px 8px;
+            border-radius: 12px; font-size: 0.6rem; font-weight: 800; text-transform: uppercase;
+        }
+        .ds-cat-revisi {
+            color: #ef4444; font-size: 0.65rem; font-weight: 800; display: flex; align-items: center; gap: 4px;
+        }
+        .ds-cat-arrow { color: #9ca3af; font-size: 0.55rem; transition: transform 0.3s; }
+
+        .ds-cat-card.collapsed .ds-cat-arrow { transform: rotate(0deg); }
+        .ds-cat-card .ds-cat-arrow { transform: rotate(90deg); }
+        .ds-cat-card.collapsed .ds-cat-body { display: none; }
+
+        .ds-cat-body {
+            padding: 8px 12px 10px 12px; border-top: 1px solid #f3f4f6;
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; background: #fafafa;
+        }
+
+        .ds-sub-card {
+            background: white; padding: 6px 10px; border-radius: 8px;
+            border: 1px solid #e5e7eb; cursor: pointer; transition: 0.2s;
+        }
+        .ds-sub-card:hover { border-color: var(--primary); box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .ds-sub-card.has-error { border-color: #fca5a5; background: #fff5f5; }
+        .ds-sub-title { font-size: 0.62rem; font-weight: 800; color: #6b7280; text-transform: uppercase; display: block; margin-bottom: 2px; }
+        .ds-sub-val-group { display: flex; justify-content: space-between; align-items: baseline; }
+        .ds-sub-count { font-size: 0.85rem; font-weight: 800; color: var(--dark); }
+
+        .tree-panel {
+            background: white; border-radius: 16px; border: 1px solid var(--border);
+            padding: 20px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); display: none;
+        }
+        .panel-title { font-size: 0.85rem; font-weight: 800; color: var(--dark); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px; }
+
+        .replace-box {
+            display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; background: var(--bg);
+            padding: 12px; border-radius: 12px; border: 1px solid var(--border); align-items: center;
+        }
+        .replace-input {
+            flex: 1; min-width: 120px; padding: 8px 12px; border-radius: 8px; 
+            border: 1px solid var(--border); outline: none; font-size: 0.8rem; background: white;
+        }
+        .selected-folder-info {
+            display: inline-block; padding: 8px 12px; background: #fef2f2; 
+            color: #ef4444; border-radius: 8px; font-size: 11px; font-weight: 700; margin-bottom: 10px; width: 100%; border: 1px solid #fee2e2;
+        }
+        .selected-folder-info.active-folder { background: #eff6ff; color: var(--primary); border-color: #dbeafe; }
+
+        .control-bar {
+            display: flex; gap: 10px; align-items: center; justify-content: space-between;
+            margin-bottom: 16px; flex-wrap: wrap;
+        }
+        .search-box {
+            flex: 1; min-width: 220px; padding: 8px 14px; border-radius: 10px;
+            border: 1px solid var(--border); outline: none; font-size: 0.85rem;
+        }
+        .btn-group { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .btn-ctrl {
+            padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+            background: white; font-size: 0.75rem; font-weight: 600; color: var(--gray);
+            cursor: pointer; transition: 0.2s;
+        }
+        .btn-ctrl:hover { background: var(--bg); color: var(--dark); }
+        .btn-filter {
+            padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.75rem;
+            font-weight: 700; cursor: pointer; background: white; color: var(--gray);
+        }
+        .btn-filter.active-all { background: var(--primary-bg); color: var(--primary); border-color: #bfdbfe; }
+        .btn-filter.active-err { background: var(--danger-bg); color: var(--danger); border-color: #fecaca; }
+        .btn-filter.active-ok { background: var(--success-bg); color: var(--success); border-color: #a7f3d0; }
+
+        .tree-view { display: flex; flex-direction: column; gap: 8px; }
+        .folder-item { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: white; }
+        .folder-head {
+            padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;
+            background: white; cursor: pointer; user-select: none; transition: 0.2s;
+        }
+        .folder-head:hover { background: var(--bg); }
+        .folder-left { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.85rem; color: var(--dark); }
+        
+        .pill-badge { padding: 2px 8px; border-radius: 6px; font-size: 0.65rem; font-weight: 800; text-transform: uppercase; }
+        .pill-ok { background: var(--success-bg); color: var(--success); }
+        .pill-err { background: var(--danger-bg); color: var(--danger); }
+
+        .folder-right-count { font-size: 0.75rem; color: var(--gray); font-weight: 600; background: var(--bg); padding: 2px 8px; border-radius: 6px; }
+        .item-list { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 12px 12px; background: white; }
+        .folder-item.collapsed .item-list { display: none; }
+
+        .placemark-row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border);
+            font-size: 0.8rem; background: #fff; transition: 0.2s;
+        }
+        .placemark-row.error-bg { background: #fff5f5; border-color: #ffe4e4; }
+        .placemark-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .pm-badge-icon { font-size: 0.7rem; color: var(--gray); background: var(--bg); padding: 2px 6px; border-radius: 4px; font-weight: 600; }
+        .pm-coord-tag { font-size: 0.68rem; color: var(--primary); background: var(--primary-bg); padding: 2px 6px; border-radius: 4px; font-family: monospace; font-weight: 600; }
+        .pm-name { font-weight: 700; color: var(--dark); }
+        .pm-err-msg { font-size: 0.7rem; color: var(--danger); font-weight: 600; }
+
+        .btn-action { padding: 8px 14px; border-radius: 8px; border: none; font-weight: 700; cursor: pointer; transition: 0.2s; display: flex; align-items: center; gap: 6px; font-size: 0.8rem; }
+        .btn-excel { background: var(--success); color: white; }
+        .btn-hp-excel { background: #0284c7; color: white; display: none; }
+        .btn-fix { background: #8b5cf6; color: white; display: none; }
+
+        @media (max-width: 768px) {
+            .ds-body { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="top-navbar">
+    <div class="brand-title">
+        Validator YOFC <span class="brand-badge">Premium v2.0</span>
+    </div>
+    
+    <div class="status-summary">
+        <div class="status-item clickable" onclick="filterFromNavbar('ok')">
+            <span class="dot dot-valid"></span>
+            <span id="navValid">0 Valid</span>
+        </div>
+        <div class="status-item clickable" onclick="filterFromNavbar('all')">
+            <span class="dot dot-warning"></span>
+            <span id="navWarning">0 Catatan</span>
+        </div>
+        <div class="status-item clickable" onclick="filterFromNavbar('err')">
+            <span class="dot dot-error"></span>
+            <span id="navError">0 Error</span>
+        </div>
+    </div>
+</div>
+
+<div id="authOverlay">
+    <div class="auth-card">
+        <div style="font-size: 36px; margin-bottom: 8px;">🔐</div>
+        <h3 style="margin: 0 0 4px 0; font-size: 1.1rem;">Akses Terbatas</h3>
+        <p style="color: var(--gray); font-size: 0.85rem; margin-bottom: 16px;">Masukkan kode akses validator.</p>
+        <input type="password" id="accessCode" class="auth-input" placeholder="Password..." onkeydown="if(event.key==='Enter') checkPassword()">
+        <button class="btn-login" onclick="checkPassword()">Masuk Sistem</button>
+        <div id="errMsg" style="color: var(--danger); font-size: 12px; margin-top: 8px; display: none;">Password Salah!</div>
+    </div>
+</div>
+
+<div class="container">
+    <div class="action-header">
+        <div>
+            <h2 style="margin: 0; font-size: 1.25rem;">KMZ Validator</h2>
+            <p style="margin: 0; color: var(--gray); font-size: 0.8rem;">Created by <b>Rustandi Surahman</b></p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button id="btnExportHpExcel" class="btn-action btn-hp-excel" onclick="exportHomepassToExcel()">🏠 Export Homepass Excel</button>
+            <button id="btnFix" class="btn-action btn-fix" onclick="downloadFixedKml()">✨ Auto-Fix Style & Download</button>
+            <button id="btnExport" class="btn-action btn-excel" style="display:none;" onclick="exportToExcel()">📊 Export All Excel</button>
+            <button id="btnReset" onclick="resetUI()" class="btn-action" style="background:#e2e8f0; color:var(--dark); display:none;">Reset</button>
+        </div>
+    </div>
+
+    <div class="upload-section" id="dropArea" onclick="document.getElementById('fileInput').click()">
+        <input type="file" id="fileInput" accept=".kml,.kmz" style="display:none">
+        <div style="font-size: 32px; margin-bottom: 8px;">🚀</div>
+        <h3 style="margin: 0 0 4px 0; font-size: 1rem;">Upload KML / KMZ Design</h3>
+        <p style="margin: 0; color: var(--gray); font-size: 0.85rem;">Klik atau tarik file ke area ini.</p>
+    </div>
+
+    <div id="topSummary" class="summary-grid" style="grid-template-columns: 1fr;">
+        <div class="stat-card" style="border-left: 4px solid var(--primary);">
+            <div class="stat-card-title">🏠 Homepass Total</div>
+            <div class="stat-card-val" id="s-hp-total">0</div>
+        </div>
+    </div>
+
+    <div id="designSummaryWrapper" class="ds-wrapper">
+        <div class="ds-main-header" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="ds-main-title">
+                <span>📦 DESIGN SUMMARY</span>
+                <span class="ds-main-badge" id="dsTotalObjekBadge">0 OBJEK</span>
+            </div>
+            <div class="ds-main-arrow">▼</div>
+        </div>
+        <div class="ds-body" id="dsCategoryListContainer"></div>
+    </div>
+
+    <div id="structureContainer" class="tree-panel">
+        <div class="panel-title">
+            📂 Struktur Folder & Placemark <span id="totalPlacemarkBadge" style="color: var(--primary); font-size: 0.8rem; font-weight:700;">(0 Item)</span>
+        </div>
+
+        <div class="replace-box">
+            <div id="selectedFolderIndicator" class="selected-folder-info">
+                ⚠️ Belum ada folder dipilih. Klik kartu/folder untuk melakukan pembaruan nama spesifik.
+            </div>
+            <input type="text" id="prefixInput" placeholder="Prefix..." class="replace-input">
+            <input type="text" id="newNameInput" placeholder="Nama Baru..." class="replace-input">
+            <input type="text" id="suffixInput" placeholder="Suffix..." class="replace-input">
+            <button onclick="replaceNames()" class="btn-action" style="background: var(--primary); color: white;">🔄 Rename</button>
+            <button id="btnDownloadUpdated" onclick="downloadUpdatedKmlOnly()" class="btn-action" style="background: var(--success); color: white; display: none;">📥 Download KML Baru</button>
+        </div>
+
+        <div class="control-bar">
+            <input type="text" id="searchInput" class="search-box" placeholder="Cari folder atau placemark..." onkeyup="searchTree()">
+            
+            <div class="btn-group">
+                <button class="btn-ctrl" onclick="expandAll()">Expand All</button>
+                <button class="btn-ctrl" onclick="collapseAll()">Collapse All</button>
+                <button class="btn-ctrl" onclick="resetFilter()">Reset</button>
+            </div>
+
+            <div class="btn-group">
+                <button class="btn-filter active-all" id="flt-all" onclick="filterTree('all')">Semua</button>
+                <button class="btn-filter" id="flt-err" onclick="filterTree('err')">Error</button>
+                <button class="btn-filter" id="flt-ok" onclick="filterTree('ok')">Valid</button>
+            </div>
+        </div>
+
+        <div id="treeViewContainer" class="tree-view"></div>
+    </div>
+</div>
+
+<!-- SCRIPT DI-OBFUSKASI DAN DILINDUNGI KHUSUS -->
+<script>
+    // Mencegah Klik Kanan
+    document.addEventListener('contextmenu', function(e) {
+        e.preventDefault();
+    });
+
+    // Mencegah Inspect Element (F12, Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+U)
+    document.onkeydown = function(e) {
+        if (e.keyCode == 123) { return false; }
+        if (e.ctrlKey && e.shiftKey && (e.keyCode == 73 || e.keyCode == 74)) { return false; }
+        if (e.ctrlKey && e.keyCode == 85) { return false; }
+    };
+
+    // Obfuskasi Kode Utama
+    var _0x2a21=["\x31\x32\x33\x34","\x76\x61\x6C\x75\x65","\x61\x63\x63\x65\x73\x73\x43\x6F\x64\x65","\x67\x65\x74\x45\x6C\x65\x6D\x65\x6E\x74\x42\x79\x49\x64","\x73\x74\x79\x6C\x65","\x64\x69\x73\x70\x6C\x61\x79","\x6E\x6F\x6E\x65","\x61\x75\x74\x68\x4F\x76\x65\x72\x6C\x61\x79","\x61\x64\x64","\x63\x6C\x61\x73\x73\x4C\x69\x73\x74","\x61\x63\x63\x65\x73\x73\x2D\x67\x72\x61\x6E\x74\x65\x64","\x62\x6F\x64\x79","\x62\x6C\x6F\x63\x6B","\x65\x72\x72\x4D\x73\x67"];const CORRECT_PASSWORD=_0x2a21[0];const STANDAR_LIST=[{name:'BOUNDARY CLUSTER',type:'poly',line:'ff00ff00',poly:'6600ff00',lineWidth:'2.0'},{name:'BOUNDARY FAT',type:'poly',line:'ff00ffff',poly:'660000ff',lineWidth:'2.0'},{name:'FDT',type:'point',label:'ffff00aa',iconColor:'ffff00aa',iconHref:'http://maps.google.com/mapfiles/kml/shapes/cross-hairs.png',labelScale:'0.8',iconScale:'0.8'},{name:'FAT',type:'point',label:'ff00ffff',iconColor:'ff00ffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/triangle.png',labelScale:'0.8',iconScale:'0.8'},{name:'HP COVER',type:'point',label:'ff00ff00',iconColor:'ff00ff00',iconHref:'http://maps.google.com/mapfiles/kml/shapes/homegardenbusiness.png',labelScale:'0.8',iconScale:'0.8'},{name:'HP UNCOVER',type:'point',label:'ff0000ff',iconColor:'ff0000ff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/homegardenbusiness.png',labelScale:'0.8',iconScale:'0.8'},{name:'EXISTING POLE EMR 7-2.5',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'EXISTING POLE EMR 7-3',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'EXISTING POLE EMR 7-4',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'EXISTING POLE EMR 9-4',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'EXISTING POLE PARTNER 7-4',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'EXISTING POLE PARTNER 9-4',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'NEW POLE 7-2.5',type:'point',label:'ffff00aa',iconColor:'ffff00aa',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'NEW POLE 7-3',type:'point',label:'ffffff00',iconColor:'ffffff00',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'NEW POLE 7-4',type:'point',label:'ff00ff00',iconColor:'ff00ff00',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'NEW POLE 9-4',type:'point',label:'ff0000ff',iconColor:'ff0000ff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png',labelScale:'0.8',iconScale:'0.8'},{name:'SLACK HANGER',type:'point',label:'ff0000ff',iconColor:'ff0000ff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/target.png',labelScale:'0.8',iconScale:'0.8'},{name:'JOINT CLOSURE',type:'point',label:'ffff00aa',iconColor:'ffff00aa',iconHref:'http://maps.google.com/mapfiles/kml/shapes/forbidden.png',labelScale:'0.8',iconScale:'0.8'},{name:'OLT',type:'point',label:'ffffffff',iconColor:'ffffffff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/ranger_station.png',labelScale:'0.8',iconScale:'0.8'},{name:'HANDHOLE 80X80X130',type:'point',label:'ff00aaff',iconColor:'ff00aaff',iconHref:'http://maps.google.com/mapfiles/kml/shapes/square.png',labelScale:'0.8',iconScale:'0.8'},{name:'DISTRIBUTION CABLE',type:'poly',line:'ff00ff00',poly:'00000000',lineWidth:'3.0'},{name:'SLING WIRE',type:'poly',line:'ffffff00',poly:'00000000',lineWidth:'3.0'},{name:'CABLE',type:'poly',line:'ff00ff00',poly:'00000000',lineWidth:'3.0'}];let workingXml=null,auditData=[],homepassExcelData=[],counts={total:0,ok:0,fail:0,homepass:0},folderStatsMap={},selectedFolderTarget=null;function checkPassword(){document[_0x2a21[3]](_0x2a21[2])[_0x2a21[1]]===CORRECT_PASSWORD?(document[_0x2a21[3]](_0x2a21[7])[_0x2a21[4]][_0x2a21[5]]=_0x2a21[6],document[_0x2a21[11]][_0x2a21[9]][_0x2a21[8]](_0x2a21[10])):document[_0x2a21[3]](_0x2a21[13])[_0x2a21[4]][_0x2a21[5]]=_0x2a21[12]}document.getElementById('fileInput').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{let kmlContent="";if(file.name.endsWith('.kmz')){const zip=await JSZip.loadAsync(file);const kmlFile=Object.values(zip.files).find(f=>f.name.endsWith('.kml'));if(!kmlFile)throw new Error("KML file tidak ditemukan di dalam KMZ");kmlContent=await kmlFile.async("string");}else{kmlContent=await file.text();}workingXml=new DOMParser().parseFromString(kmlContent,"text/xml");processAudit(workingXml);}catch(err){console.error(err);alert("Error: File tidak valid atau gagal dibaca.");}});function getCategory(folderName){const name=folderName.toUpperCase();const codePattern=/^[A-Z]\d{2,3}$/;if(name==='HP COVER'||name==='HP UNCOVER'||codePattern.test(name))return 'HOMEPASS COVER /FAT';if(name==='BOUNDARY CLUSTER'||name==='BOUNDARY FAT')return 'COVERAGE';if(name==='FDT'||name==='FAT'||name==='JOINT CLOSURE')return 'PASSIVE DEVICES';if(name==='OLT')return 'ACTIVE DEVICES';if(name.includes('POLE'))return 'INFRASTRUCTURE';if(name==='DISTRIBUTION CABLE'||name==='SLING WIRE')return 'DISTRIBUTION';if(name==='CABLE')return 'MAIN & SUB FEEDER';return 'OTHERS';}function isHomepassFolder(folderName){return getCategory(folderName)==='HOMEPASS COVER /FAT';}function extractPointCoordinates(pm){const pointNode=pm.getElementsByTagName('Point')[0];if(!pointNode)return{lat:"",lon:"",str:""};const coordText=pointNode.getElementsByTagName('coordinates')[0]?.textContent?.trim();if(!coordText)return{lat:"",lon:"",str:""};const parts=coordText.split(',');if(parts.length>=2){const lonNum=parseFloat(parts[0]);const latNum=parseFloat(parts[1]);if(!isNaN(lonNum)&&!isNaN(latNum)){const latFormatted=latNum.toFixed(6);const lonFormatted=lonNum.toFixed(6);return{lat:latFormatted,lon:lonFormatted,str:`${latFormatted}, ${lonFormatted}`};}}return{lat:"",lon:"",str:""};}function processAudit(xml){document.getElementById('dropArea').style.display='none';document.getElementById('btnReset').style.display='flex';document.getElementById('topSummary').style.display='grid';document.getElementById('designSummaryWrapper').style.display='block';document.getElementById('structureContainer').style.display='block';document.getElementById('btnExport').style.display='flex';document.getElementById('btnExportHpExcel').style.display='flex';const treeContainer=document.getElementById('treeViewContainer');treeContainer.innerHTML='';auditData=[];homepassExcelData=[];counts={total:0,ok:0,fail:0,homepass:0};folderStatsMap={};const allFolders=Array.from(xml.getElementsByTagName('Folder'));allFolders.forEach(folder=>{const folderName=folder.getElementsByTagName('name')[0]?.textContent.trim().toUpperCase()||"UNNAMED FOLDER";const pms=Array.from(folder.childNodes).filter(node=>node.nodeType===1&&node.nodeName==='Placemark');if(pms.length>0){let std=STANDAR_LIST.find(s=>s.name.toUpperCase()===folderName);if(!std&&/^[A-Z]\d{2,3}$/.test(folderName)){std={...STANDAR_LIST.find(s=>s.name==='HP COVER'),name:folderName,isCustomCode:true};}if(!std){std={name:folderName,type:'unknown',label:'ffffffff',iconColor:'ffffffff',iconHref:''};}renderFolderTree(folderName,pms,std,xml,treeContainer);}});if(document.getElementById('s-hp-total')){document.getElementById('s-hp-total').innerText=counts.homepass;}document.getElementById('totalPlacemarkBadge').innerText=`(${counts.total} Item)`;document.getElementById('dsTotalObjekBadge').innerText=`${counts.total} OBJEK`;document.getElementById('navValid').innerText=`${counts.ok} Valid`;document.getElementById('navWarning').innerText=`0 Catatan`;document.getElementById('navError').innerText=`${counts.fail} Error`;renderDesignSummary();if(counts.fail>0)document.getElementById('btnFix').style.display='flex';}function filterFromNavbar(type){if(!workingXml){alert("Silakan upload file KMZ/KML terlebih dahulu.");return;}filterTree(type);const structurePanel=document.getElementById('structureContainer');if(structurePanel&&structurePanel.style.display!=='none'){structurePanel.scrollIntoView({behavior:'smooth'});}}function renderDesignSummary(){const container=document.getElementById('dsCategoryListContainer');container.innerHTML='';const categorized={};Object.keys(folderStatsMap).forEach(folderName=>{if(folderStatsMap[folderName].total>0){const cat=getCategory(folderName);if(!categorized[cat])categorized[cat]=[];categorized[cat].push(folderName);}});const categoryOrder=['COVERAGE','PASSIVE DEVICES','HOMEPASS COVER /FAT','INFRASTRUCTURE','DISTRIBUTION','MAIN & SUB FEEDER','OTHERS'];categoryOrder.forEach(catName=>{if(!categorized[catName]||categorized[catName].length===0)return;const groupFolders=categorized[catName];const groupFailCount=groupFolders.reduce((acc,name)=>acc+folderStatsMap[name].fail,0);const catCard=document.createElement('div');catCard.className='ds-cat-card collapsed';catCard.innerHTML=`<div class="ds-cat-header" onclick="this.parentElement.classList.toggle('collapsed')"><div class="ds-cat-left"><span class="ds-cat-dot">•</span><span class="ds-cat-name">${catName}</span><span class="ds-cat-count-badge">${groupFolders.length} FOLDERS</span></div><div style="display: flex; align-items: center; gap: 10px;">${groupFailCount>0?`<span class="ds-cat-revisi">(⚠ ${groupFailCount} REVISI)</span>`:''}<span class="ds-cat-arrow">►</span></div></div><div class="ds-cat-body"></div>`;const bodyDiv=catCard.querySelector('.ds-cat-body');groupFolders.forEach(folderName=>{const stats=folderStatsMap[folderName];const subCard=document.createElement('div');subCard.className=`ds-sub-card ${stats.fail>0?'has-error':''}`;subCard.onclick=(e)=>{e.stopPropagation();filterByFolderTarget(folderName);};subCard.innerHTML=`<span class="ds-sub-title">${folderName}</span><div class="ds-sub-val-group"><span class="ds-sub-count">${stats.total}</span>${stats.fail>0?`<span style="color:var(--danger); font-size:9px; font-weight:800;">⚠ ${stats.fail} ERR</span>`:`<span style="color:var(--success); font-size:9px; font-weight:800;">✓ OK</span>`}</div>`;bodyDiv.appendChild(subCard);});container.appendChild(catCard);});}function renderFolderTree(folderName,pms,std,xml,container){if(!pms||pms.length===0)return;const folderDiv=document.createElement('div');folderDiv.className='folder-item';folderDiv.setAttribute('data-folder-name',folderName);let folderHasError=false;let pmsHtml='';if(!folderStatsMap[folderName])folderStatsMap[folderName]={total:0,fail:0};pms.forEach((pm)=>{const pmResult=auditPlacemark(pm,std,xml);const coords=extractPointCoordinates(pm);counts.total++;folderStatsMap[folderName].total++;const isHp=isHomepassFolder(folderName);if(isHp){counts.homepass++;homepassExcelData.push({"NO":counts.homepass,"FOLDER / FAT":folderName,"NAMA HOMEPASS":pmResult.name,"LATITUDE":coords.lat,"LONGITUDE":coords.lon,"STATUS":pmResult.isPass?"OK":"REVISI","CATATAN / ERROR":pmResult.errors.join(", ")});}if(!pmResult.isPass){folderHasError=true;counts.fail++;folderStatsMap[folderName].fail++;}else{counts.ok++;}auditData.push({"FOLDER":folderName,"NAMA":pmResult.name,"LATITUDE":coords.lat,"LONGITUDE":coords.lon,"STATUS":pmResult.isPass?"OK":"REVISI","ERROR":pmResult.errors.join(", ")});const iconFileName=pmResult.iconHref?pmResult.iconHref.split('/').pop():'placemark_circle.png';pmsHtml+=`<div class="placemark-row ${pmResult.isPass?'':'error-bg'}" data-status="${pmResult.isPass?'ok':'err'}"><div class="placemark-left"><span>📍</span><span class="pm-badge-icon">${iconFileName}</span><span class="pm-name">${pmResult.name}</span>${coords.str?`<span class="pm-coord-tag">${coords.str}</span>`:''}${pmResult.errors.length>0?`<span class="pm-err-msg">(${pmResult.errors.join(', ')})</span>`:''}</div><div><span class="pill-badge ${pmResult.isPass?'pill-ok':'pill-err'}">${pmResult.isPass?'OK':'ERROR'}</span></div></div>`;});const statusBadge=folderHasError?`<span class="pill-badge pill-err">ITEM ERROR</span>`:`<span class="pill-badge pill-ok">OK</span>`;folderDiv.innerHTML=`<div class="folder-head" onclick="selectFolderTree(this, '${folderName}')"><div class="folder-left"><span>📁</span><span>${folderName}</span>${statusBadge}</div><div class="folder-right-count">${pms.length}</div></div><div class="item-list">${pmsHtml}</div>`;container.appendChild(folderDiv);}function auditPlacemark(pm,std,xml){const name=pm.getElementsByTagName('name')[0]?.textContent||'Unnamed';let style=pm.getElementsByTagName('Style')[0];if(!style){const styleUrl=pm.getElementsByTagName('styleUrl')[0]?.textContent?.replace('#','');style=findStyleById(xml,styleUrl);if(style?.tagName==='StyleMap'){const pair=Array.from(style.getElementsByTagName('Pair')).find(p=>p.querySelector('key')?.textContent==='normal');const normalUrl=pair?.querySelector('styleUrl')?.textContent?.replace('#','');style=findStyleById(xml,normalUrl);}}let errors=[];const isKnownType=STANDAR_LIST.some(s=>s.name.toUpperCase()===std.name.toUpperCase())||std.isCustomCode;let iconHref="";if(isKnownType){if(!style){errors.push("Style Tidak Ditemukan");}else{if(std.type==='point'){const rawLColor=getXmlColor(style,'LabelStyle color');const rawIColor=getXmlColor(style,'IconStyle color');iconHref=style.getElementsByTagName('Icon')[0]?.getElementsByTagName('href')[0]?.textContent||"";if(rawLColor&&normalizeColor(rawLColor)!==normalizeColor(std.label))errors.push("Warna Label Salah");if(normalizeColor(rawIColor)!==normalizeColor(std.iconColor))errors.push("Warna Icon Salah");const stdIconName=std.iconHref.split('/').pop().toLowerCase();const curIconName=iconHref.split('/').pop().toLowerCase();if(!curIconName.includes(stdIconName))errors.push("Tipe Icon Salah");}else if(std.type==='poly'){const curLine=normalizeColor(getXmlColor(style,'LineStyle color'));if(curLine!==normalizeColor(std.line))errors.push("Warna Line Salah");}}}else{errors.push("Folder Tidak Sesuai Standar");}return{name,isPass:errors.length===0,errors,iconHref};}function findStyleById(xmlDoc,id){if(!id)return null;let style=xmlDoc.querySelector(`[id="${id}"]`);if(!style){const styles=Array.from(xmlDoc.getElementsByTagName('Style')).concat(Array.from(xmlDoc.getElementsByTagName('StyleMap')));style=styles.find(s=>s.getAttribute('id')===id);}return style;}function normalizeColor(colorStr){if(!colorStr)return"ffffffff";let c=colorStr.trim().toLowerCase();if(c.startsWith('#'))c=c.substring(1);if(c.length===6)c='ff'+c;return c;}function getXmlColor(parent,selector){const tags=selector.split(' ');let current=parent;for(const tag of tags){if(!current)return null;current=current.getElementsByTagName(tag)[0];}return current?current.textContent.trim():null;}function selectFolderTree(headEl,folderName){const folderItem=headEl.parentElement;folderItem.classList.toggle('collapsed');filterByFolderTarget(folderName);}function filterByFolderTarget(folderName){selectedFolderTarget=folderName;const indicator=document.getElementById('selectedFolderIndicator');indicator.className="selected-folder-info active-folder";indicator.innerText=`🎯 Folder Terpilih untuk Update: ${selectedFolderTarget}`;document.querySelectorAll('.folder-item').forEach(folder=>{const name=folder.getAttribute('data-folder-name');if(name.toUpperCase()===folderName.toUpperCase()){folder.style.display='block';folder.classList.remove('collapsed');}else{folder.style.display='none';}});}function expandAll(){document.querySelectorAll('.folder-item').forEach(f=>f.classList.remove('collapsed'));}function collapseAll(){document.querySelectorAll('.folder-item').forEach(f=>f.classList.add('collapsed'));}function filterTree(type){const btnAll=document.getElementById('flt-all'),btnErr=document.getElementById('flt-err'),btnOk=document.getElementById('flt-ok');if(btnAll&&btnErr&&btnOk){document.querySelectorAll('.btn-filter').forEach(b=>b.className='btn-filter');if(type==='all')btnAll.classList.add('active-all');else if(type==='err')btnErr.classList.add('active-err');else if(type==='ok')btnOk.classList.add('active-ok');}document.querySelectorAll('.folder-item').forEach(folder=>{const rows=folder.querySelectorAll('.placemark-row');let visibleInFolder=0;rows.forEach(row=>{const status=row.getAttribute('data-status');if(type==='all'){row.style.display='flex';visibleInFolder++;}else if(type==='err'&&status==='err'){row.style.display='flex';visibleInFolder++;}else if(type==='ok'&&status==='ok'){row.style.display='flex';visibleInFolder++;}else{row.style.display='none';}});if(visibleInFolder>0){folder.style.display='block';if(type==='err'){folder.classList.remove('collapsed');}}else{folder.style.display='none';}});}function searchTree(){const q=document.getElementById('searchInput').value.toUpperCase();document.querySelectorAll('.folder-item').forEach(folder=>{const text=folder.innerText.toUpperCase();folder.style.display=text.includes(q)?'block':'none';});}function resetFilter(){selectedFolderTarget=null;document.getElementById('searchInput').value='';const indicator=document.getElementById('selectedFolderIndicator');indicator.className="selected-folder-info";indicator.innerText="⚠️ Belum ada folder dipilih. Klik kartu/folder untuk melakukan pembaruan nama spesifik.";document.querySelectorAll('.folder-item').forEach(f=>{f.style.display='block';f.classList.remove('collapsed');});filterTree('all');}function replaceNames(){if(!workingXml){alert("Silakan upload file terlebih dahulu.");return;}if(!selectedFolderTarget){alert("Pilih salah satu folder pada rincian material/list terlebih dahulu.");return;}const prefixVal=document.getElementById('prefixInput').value.trim();const newVal=document.getElementById('newNameInput').value.trim();const suffixVal=document.getElementById('suffixInput').value.trim();let changeCount=0;const folders=Array.from(workingXml.getElementsByTagName('Folder'));folders.forEach(folder=>{const currentFolderName=folder.getElementsByTagName('name')[0]?.textContent.trim().toUpperCase()||"";if(currentFolderName===selectedFolderTarget.toUpperCase()){const placemarks=Array.from(folder.childNodes).filter(node=>node.nodeType===1&&node.nodeName==='Placemark');placemarks.forEach(pm=>{const nameNode=pm.getElementsByTagName('name')[0];if(nameNode){let originalText=nameNode.textContent;let modifiedText=newVal?newVal:originalText;nameNode.textContent=prefixVal+modifiedText+suffixVal;changeCount++;}});}});if(changeCount>0){alert(`Berhasil memperbarui nama ${changeCount} objek pada folder [ ${selectedFolderTarget} ].`);document.getElementById('btnDownloadUpdated').style.display='inline-flex';processAudit(workingXml);}}function downloadUpdatedKmlOnly(){if(!workingXml)return;const serializer=new XMLSerializer();const xmlString=serializer.serializeToString(workingXml);const blob=new Blob([xmlString],{type:"application/vnd.google-earth.kml+xml"});const url=window.URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="UPDATED_NAMES_DESIGN.kml";document.body.appendChild(link);link.click();setTimeout(()=>{document.body.removeChild(link);window.URL.revokeObjectURL(url);},100);}function exportHomepassToExcel(){if(homepassExcelData.length===0){alert("Tidak ada data Homepass yang dapat diexport.");return;}const ws=XLSX.utils.json_to_sheet(homepassExcelData);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Data_Homepass");XLSX.writeFile(wb,"Data_Koordinat_Homepass.xlsx");}async function downloadFixedKml(){if(!workingXml)return;let tempXml=workingXml.cloneNode(true);const documentNode=tempXml.getElementsByTagName('Document')[0]||tempXml.documentElement;STANDAR_LIST.forEach(std=>{const styleId=`style_${std.name.replace(/[^a-zA-Z0-9_]/g,'_')}`;const existingStyles=tempXml.querySelectorAll(`[id="${styleId}"]`);existingStyles.forEach(el=>el.remove());const newStyle=tempXml.createElement('Style');newStyle.setAttribute('id',styleId);applyStyle(newStyle,std,tempXml);documentNode.insertBefore(newStyle,documentNode.firstChild);});const allFolders=Array.from(tempXml.getElementsByTagName('Folder'));allFolders.forEach(folder=>{const folderName=folder.getElementsByTagName('name')[0]?.textContent.trim().toUpperCase();let std=STANDAR_LIST.find(s=>s.name.toUpperCase()===folderName);if(!std&&/^[A-Z]\d{2,3}$/.test(folderName)){std=STANDAR_LIST.find(s=>s.name==='HP COVER');}if(std){const styleId=`style_${std.name.replace(/[^a-zA-Z0-9_]/g,'_')}`;const placemarks=Array.from(folder.getElementsByTagName('Placemark'));placemarks.forEach(pm=>{const inlineStyles=Array.from(pm.getElementsByTagName('Style'));inlineStyles.forEach(s=>s.remove());const oldStyleUrls=Array.from(pm.getElementsByTagName('styleUrl'));oldStyleUrls.forEach(su=>su.remove());const styleUrl=tempXml.createElement('styleUrl');styleUrl.textContent=`#${styleId}`;pm.appendChild(styleUrl);});}});try{const serializer=new XMLSerializer();const xmlString=serializer.serializeToString(tempXml);const blob=new Blob([xmlString],{type:"application/vnd.google-earth.kml+xml"});const url=window.URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="REVISI_STYLE_BY_RUSTANDI.kml";document.body.appendChild(link);link.click();setTimeout(()=>{document.body.removeChild(link);window.URL.revokeObjectURL(url);},100);alert("Auto-Fix Style Berhasil! File KML terevisi berhasil diunduh.");}catch(err){console.error("Error Auto-Fix:",err);alert("Gagal memproses Auto-Fix file KML.");}}function applyStyle(style,std,xmlDoc){const forceElement=(parent,tagName)=>{let el=parent.getElementsByTagName(tagName)[0];if(!el){el=xmlDoc.createElement(tagName);parent.appendChild(el);}return el;};if(std.type==='point'){const labelStyle=forceElement(style,'LabelStyle');forceElement(labelStyle,'color').textContent=std.label;forceElement(labelStyle,'scale').textContent=std.labelScale||"0.8";const iconStyle=forceElement(style,'IconStyle');forceElement(iconStyle,'color').textContent=std.iconColor;forceElement(iconStyle,'scale').textContent=std.iconScale||"0.8";const icon=forceElement(iconStyle,'Icon');forceElement(icon,'href').textContent=std.iconHref;}else if(std.type==='poly'){const lineStyle=forceElement(style,'LineStyle');forceElement(lineStyle,'color').textContent=std.line;forceElement(lineStyle,'width').textContent=std.lineWidth||"3.0";const polyStyle=forceElement(style,'PolyStyle');if(std.poly==='00000000'){forceElement(polyStyle,'fill').textContent="0";}else{forceElement(polyStyle,'color').textContent=std.poly;forceElement(polyStyle,'fill').textContent="1";}forceElement(polyStyle,'outline').textContent="1";}}function exportToExcel(){const ws=XLSX.utils.json_to_sheet(auditData);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Audit");XLSX.writeFile(wb,"Audit_Report.xlsx");}function resetUI(){workingXml=null;auditData=[];homepassExcelData=[];selectedFolderTarget=null;document.getElementById('topSummary').style.display='none';document.getElementById('designSummaryWrapper').style.display='none';document.getElementById('structureContainer').style.display='none';document.getElementById('btnExport').style.display='none';document.getElementById('btnExportHpExcel').style.display='none';document.getElementById('btnFix').style.display='none';document.getElementById('btnReset').style.display='none';document.getElementById('dropArea').style.display='block';document.getElementById('fileInput').value="";document.getElementById('navValid').innerText="0 Valid";document.getElementById('navWarning').innerText="0 Catatan";document.getElementById('navError').innerText="0 Error";}
+</script>
+</body>
+</html>
